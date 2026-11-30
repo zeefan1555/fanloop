@@ -1,0 +1,49 @@
+name: Maintenance merge
+
+on:
+  pull_request:
+    types: [labeled, unlabeled, synchronize, closed, edited, converted_to_draft, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fanloop-maintenance-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  invalidate:
+    if: github.event.action != 'labeled' || github.event.label.name != 'maintenance-auto-merge'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Previous approval execution invalidated; a new approval label is required.'
+
+  merge:
+    if: >-
+      github.event.action == 'labeled' &&
+      github.event.label.name == 'maintenance-auto-merge' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.state == 'open' &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require exact approved-head checkout
+        env:
+          APPROVED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$APPROVED_HEAD"
+      - name: Recheck approval, wait for existing CI and squash the exact head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/merge-approved-head.py
